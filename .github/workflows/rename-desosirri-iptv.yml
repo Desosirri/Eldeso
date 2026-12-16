@@ -1,0 +1,105 @@
+
+name: Build DESOSIRRI IPTV APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rename:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Apktool 3.0.3
+        run: |
+          curl -fL \
+            https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar \
+            -o apktool.jar
+
+          sudo mv apktool.jar /usr/local/bin/apktool.jar
+
+          printf '#!/bin/sh\nexec java -jar /usr/local/bin/apktool.jar "$@"\n' \
+            | sudo tee /usr/local/bin/apktool
+
+          sudo chmod +x /usr/local/bin/apktool
+          apktool --version
+
+      - name: Install Android build tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: Install build tools version 35
+        run: sdkmanager "build-tools;35.0.0"
+
+      - name: Download original APK
+        run: |
+          curl -fL \
+            https://github.com/Desosirri/Eldeso/releases/download/v2.0/iptv-smarters-5.0.2.apk \
+            -o original.apk
+          ls -lh original.apk
+
+      - name: Decode APK
+        run: apktool d -f original.apk -o decoded
+
+      - name: Change application name
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          path = "decoded/AndroidManifest.xml"
+          tree = ET.parse(path)
+          root = tree.getroot()
+          ns = "{http://schemas.android.com/apk/res/android}"
+          app = root.find("application")
+          if app is None:
+              raise SystemExit("Application not found")
+          app.set(ns + "label", "DESOSIRRI IPTV")
+          tree.write(path, encoding="utf-8", xml_declaration=True)
+          PY
+
+      - name: Rebuild APK
+        run: apktool b decoded -o unsigned.apk
+
+      - name: Sign APK
+        run: |
+          keytool -genkeypair -v \
+            -keystore desosirri-key.jks \
+            -alias desosirri \
+            -keyalg RSA -keysize 2048 \
+            -validity 10000 \
+            -storepass changeit \
+            -keypass changeit \
+            -dname "CN=DESOSIRRI IPTV"
+
+          $ANDROID_HOME/build-tools/35.0.0/zipalign \
+            -f 4 unsigned.apk aligned.apk
+
+          $ANDROID_HOME/build-tools/35.0.0/apksigner sign \
+            --ks desosirri-key.jks \
+            --ks-key-alias desosirri \
+            --ks-pass pass:changeit \
+            --key-pass pass:changeit \
+            --out DESOSIRRI-IPTV.apk aligned.apk
+
+      - name: Verify APK
+        run: |
+          $ANDROID_HOME/build-tools/35.0.0/apksigner verify DESOSIRRI-IPTV.apk
+          ls -lh DESOSIRRI-IPTV.apk
+
+      - name: Upload finished APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DESOSIRRI-IPTV
+          path: DESOSIRRI-IPTV.apk
+          if-no-files-found: error

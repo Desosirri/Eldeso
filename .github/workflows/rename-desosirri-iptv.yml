@@ -42,6 +42,9 @@ jobs:
       - name: Install build tools version 35
         run: sdkmanager "build-tools;35.0.0"
 
+      - name: Install image tools
+        run: python3 -m pip install Pillow
+
       - name: Download original APK
         run: |
           curl -fL \
@@ -52,87 +55,49 @@ jobs:
       - name: Decode APK
         run: apktool d -f original.apk -o decoded
 
-      - name: Create image preview
+      - name: Replace DESOSIRRI logos
         run: |
-          python3 -m pip install Pillow
-
-          mkdir -p image-preview/originals
-
           python3 - <<'PY'
-          from PIL import Image, ImageDraw
+          from PIL import Image
           from pathlib import Path
-          import shutil
 
-          root = Path("decoded/res")
-          output = Path("image-preview")
-          keywords = (
-              "logo", "main", "rocket", "rokect",
-              "screen", "splash", "background", "bg"
-          )
+          source = Path("a_clean_graphic_logo_on_a_transparent_background.png")
 
-          files = [
-              p for p in root.rglob("*")
-              if p.is_file()
-              and p.suffix.lower() in (".png", ".webp", ".jpg", ".jpeg")
-              and any(word in p.stem.lower() for word in keywords)
-          ]
+          if not source.exists():
+              raise SystemExit("DESOSIRRI logo not found in repository")
 
-          files.sort(key=lambda p: str(p))
+          original = Image.open(source).convert("RGBA")
+          names = {"logo.png", "logo_home.png"}
+          replaced = 0
 
-          if not files:
-              raise SystemExit("No matching images found")
+          for target in Path("decoded/res").rglob("*"):
+              if not target.is_file() or target.name not in names:
+                  continue
 
-          cards = []
-          for index, path in enumerate(files):
               try:
-                  img = Image.open(path).convert("RGBA")
-                  img.thumbnail((260, 180))
+                  old = Image.open(target)
+                  width, height = old.size
 
-                  canvas = Image.new("RGB", (290, 235), "white")
-                  x = (290 - img.width) // 2
-                  y = 10 + (180 - img.height) // 2
-                  canvas.paste(img, (x, y), img)
+                  canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+                  logo = original.copy()
+                  logo.thumbnail((width, height), Image.Resampling.LANCZOS)
 
-                  draw = ImageDraw.Draw(canvas)
-                  label = str(path.relative_to(root))
-                  draw.text((8, 195), label[:42], fill="black")
+                  x = (width - logo.width) // 2
+                  y = (height - logo.height) // 2
+                  canvas.alpha_composite(logo, (x, y))
+                  canvas.save(target, format="PNG")
 
-                  cards.append(canvas)
-
-                  destination = output / "originals" / f"{index:03d}_{path.name}"
-                  shutil.copy2(path, destination)
+                  print(f"Replaced: {target} ({width}x{height})")
+                  replaced += 1
 
               except Exception as error:
-                  print(f"Skipped {path}: {error}")
+                  raise SystemExit(f"Error replacing {target}: {error}")
 
-          if not cards:
-              raise SystemExit("Could not create image previews")
+          if replaced == 0:
+              raise SystemExit("No logo.png or logo_home.png resources found")
 
-          columns = 3
-          rows = (len(cards) + columns - 1) // columns
-
-          sheet = Image.new(
-              "RGB",
-              (columns * 290, rows * 235),
-              "#dddddd"
-          )
-
-          for i, card in enumerate(cards):
-              sheet.paste(
-                  card,
-                  ((i % columns) * 290, (i // columns) * 235)
-              )
-
-          sheet.save(output / "DESOSIRRI-IMAGE-PREVIEW.jpg")
-          print(f"Created preview with {len(cards)} images")
+          print(f"Total logos replaced: {replaced}")
           PY
-
-      - name: Upload image preview
-        uses: actions/upload-artifact@v4
-        with:
-          name: DESOSIRRI-IMAGE-PREVIEW
-          path: image-preview/
-          if-no-files-found: error
 
       - name: Change application name
         run: |

@@ -15,7 +15,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -52,19 +52,87 @@ jobs:
       - name: Decode APK
         run: apktool d -f original.apk -o decoded
 
-      - name: Inspect original images and branding
+      - name: Create image preview
         run: |
-          echo "===== IMAGE RESOURCES ====="
-          find decoded/res -type f \( \
-            -iname "*.png" -o \
-            -iname "*.webp" -o \
-            -iname "*.jpg" -o \
-            -iname "*.jpeg" \
-            \) -printf '%p (%s bytes)\n' | sort
+          python3 -m pip install Pillow
 
-          echo "===== SMARТERS TEXT REFERENCES ====="
-          grep -RniE "Smarters|IPTV SMARTERS|Developed by" \
-            decoded/res/values* 2>/dev/null || true
+          mkdir -p image-preview/originals
+
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          from pathlib import Path
+          import shutil
+
+          root = Path("decoded/res")
+          output = Path("image-preview")
+          keywords = (
+              "logo", "main", "rocket", "rokect",
+              "screen", "splash", "background", "bg"
+          )
+
+          files = [
+              p for p in root.rglob("*")
+              if p.is_file()
+              and p.suffix.lower() in (".png", ".webp", ".jpg", ".jpeg")
+              and any(word in p.stem.lower() for word in keywords)
+          ]
+
+          files.sort(key=lambda p: str(p))
+
+          if not files:
+              raise SystemExit("No matching images found")
+
+          cards = []
+          for index, path in enumerate(files):
+              try:
+                  img = Image.open(path).convert("RGBA")
+                  img.thumbnail((260, 180))
+
+                  canvas = Image.new("RGB", (290, 235), "white")
+                  x = (290 - img.width) // 2
+                  y = 10 + (180 - img.height) // 2
+                  canvas.paste(img, (x, y), img)
+
+                  draw = ImageDraw.Draw(canvas)
+                  label = str(path.relative_to(root))
+                  draw.text((8, 195), label[:42], fill="black")
+
+                  cards.append(canvas)
+
+                  destination = output / "originals" / f"{index:03d}_{path.name}"
+                  shutil.copy2(path, destination)
+
+              except Exception as error:
+                  print(f"Skipped {path}: {error}")
+
+          if not cards:
+              raise SystemExit("Could not create image previews")
+
+          columns = 3
+          rows = (len(cards) + columns - 1) // columns
+
+          sheet = Image.new(
+              "RGB",
+              (columns * 290, rows * 235),
+              "#dddddd"
+          )
+
+          for i, card in enumerate(cards):
+              sheet.paste(
+                  card,
+                  ((i % columns) * 290, (i // columns) * 235)
+              )
+
+          sheet.save(output / "DESOSIRRI-IMAGE-PREVIEW.jpg")
+          print(f"Created preview with {len(cards)} images")
+          PY
+
+      - name: Upload image preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: DESOSIRRI-IMAGE-PREVIEW
+          path: image-preview/
+          if-no-files-found: error
 
       - name: Change application name
         run: |

@@ -21,10 +21,19 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install APKTool
+      - name: Install Apktool 3.0.3
         run: |
-          sudo apt-get update
-          sudo apt-get install -y apktool
+          curl -fL \
+            https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar \
+            -o apktool.jar
+
+          sudo mv apktool.jar /usr/local/bin/apktool.jar
+
+          printf '#!/bin/sh\nexec java -jar /usr/local/bin/apktool.jar "$@"\n' \
+            | sudo tee /usr/local/bin/apktool
+
+          sudo chmod +x /usr/local/bin/apktool
+          apktool --version
 
       - name: Install Android build tools
         uses: android-actions/setup-android@v3

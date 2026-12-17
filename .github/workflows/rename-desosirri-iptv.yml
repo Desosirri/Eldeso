@@ -57,40 +57,90 @@ jobs:
       - name: Decode APK
         run: apktool d -f original.apk -o decoded
 
-      - name: Apply DESOSIRRI blue and red theme
+      - name: Apply DESOSIRRI theme colors
         run: |
           python3 - <<'PY'
           import re
           from pathlib import Path
+
+          colors = {
+              "accent": "#E53935",
+              "colorAccent": "#E53935",
+              "colorAccent1": "#E53935",
+              "colorPrimary": "#1565C0",
+              "colorPrimaryDark": "#B71C1C",
+              "primary": "#1565C0",
+              "primary_dark": "#B71C1C",
+              "red": "#E53935",
+              "blue": "#1565C0"
+          }
+
+          total = {}
+
+          for path in Path("decoded/res").rglob("colors.xml"):
+              if not path.parent.name.startswith("values"):
+                  continue
+
+              content = path.read_text(encoding="utf-8")
+              changed = 0
+
+              for name, value in colors.items():
+                  pattern = re.compile(
+                      r'(<color\s+name="' +
+                      re.escape(name) +
+                      r'"\s*>).*?(</color>)',
+                      re.DOTALL
+                  )
+
+                  content, count = pattern.subn(
+                      lambda m: m.group(1) + value + m.group(2),
+                      content
+                  )
+
+                  changed += count
+
+              if changed:
+                  path.write_text(content, encoding="utf-8")
+                  total[str(path)] = changed
+                  print(f"Updated {path}: {changed} color entries")
+
+          if not total:
+              raise SystemExit(
+                  "ERROR: No matching application color resources found"
+              )
+
+          print("All selected application colors were updated.")
 
           path = Path("decoded/res/values/styles.xml")
           content = path.read_text(encoding="utf-8")
 
           pattern = re.compile(
               r'<style\b(?=[^>]*\bname="AppTheme")'
-              r'(?=[^>]*\bname="AppTheme"(?:\s|>))[^>]*>'
-              r'.*?</style>',
+              r'(?=[^>]*\bname="AppTheme"(?:\s|>))'
+              r'[^>]*>.*?</style>',
               re.DOTALL
           )
 
           match = pattern.search(content)
 
           if not match:
-              raise SystemExit(
-                  "ERROR: Main AppTheme style was not found"
-              )
+              raise SystemExit("ERROR: AppTheme was not found")
 
           block = match.group(0)
 
-          colors = {
+          theme_colors = {
               "colorAccent": "#E53935",
               "colorPrimary": "#1565C0",
-              "colorPrimaryDark": "#B71C1C"
+              "colorPrimaryDark": "#B71C1C",
+              "android:colorAccent": "#E53935",
+              "android:colorPrimary": "#1565C0",
+              "android:colorPrimaryDark": "#B71C1C"
           }
 
-          for name, value in colors.items():
+          for name, value in theme_colors.items():
               item = re.compile(
-                  r'(<item\s+name="' + re.escape(name) +
+                  r'(<item\s+name="' +
+                  re.escape(name) +
                   r'"\s*>).*?(</item>)',
                   re.DOTALL
               )
@@ -104,8 +154,8 @@ jobs:
               else:
                   block = block.replace(
                       "</style>",
-                      f'    <item name="{name}">{value}</item>\n'
-                      "</style>"
+                      f'        <item name="{name}">{value}</item>\n'
+                      "    </style>"
                   )
 
           content = (
@@ -116,40 +166,27 @@ jobs:
 
           path.write_text(content, encoding="utf-8")
 
-          print("DESOSIRRI main theme updated:")
-          for name, value in colors.items():
-              print(f"{name} = {value}")
+          print("Main AppTheme updated successfully.")
           PY
 
-      - name: Inspect app theme and branding
+      - name: Verify DESOSIRRI colors
         run: |
           echo "===== MAIN APP THEME ====="
 
-          grep -n -A 20 -B 2 \
+          grep -n -A 22 -B 2 \
             '<style name="AppTheme"' \
             decoded/res/values/styles.xml || true
 
-          echo "===== APP THEME REFERENCES ====="
-
-          grep -nE \
-            'colorAccent|colorPrimary|colorPrimaryDark|android:theme' \
-            decoded/res/values/styles.xml \
-            decoded/AndroidManifest.xml || true
-
-          echo "===== VISIBLE BRANDING ====="
+          echo "===== UPDATED COLOR RESOURCES ====="
 
           grep -RniE \
-            'Smarters|IPTV SMARTERS|Smarters Player|Premium Version' \
-            decoded/res --include="*.xml" \
-            | head -n 100 || true
+            'name="(accent|colorAccent|colorAccent1|colorPrimary|colorPrimaryDark|primary|primary_dark|red|blue)"' \
+            decoded/res --include="colors.xml" || true
 
-          echo "===== LOGO IMAGE RESOURCES ====="
+          echo "===== CUSTOM APP STYLES ====="
 
-          find decoded/res -type f \
-            \( -iname "*.png" -o -iname "*.webp" \
-            -o -iname "*.jpg" -o -iname "*.jpeg" \) \
-            | grep -Ei 'logo|splash|background' \
-            | head -n 100 || true
+          sed -n '2585,2620p' decoded/res/values/styles.xml
+          sed -n '2660,2690p' decoded/res/values/styles.xml
 
       - name: Replace DESOSIRRI logos
         run: |

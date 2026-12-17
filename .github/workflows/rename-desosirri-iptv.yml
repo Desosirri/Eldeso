@@ -51,41 +51,36 @@ jobs:
           curl -fL \
             https://github.com/Desosirri/Eldeso/releases/download/v2.0/iptv-smarters-5.0.2.apk \
             -o original.apk
+
           ls -lh original.apk
 
       - name: Decode APK
         run: apktool d -f original.apk -o decoded
 
-      - name: Inspect visible branding and colors
+      - name: Inspect exact app colors and branding
         run: |
-          echo "===== VISIBLE BRANDING IN RESOURCE XML ====="
+          echo "===== COLOR FILES ====="
+
+          find decoded/res -path "*/values*/colors.xml" \
+            -type f -print -exec cat {} \;
+
+          echo "===== APP THEME COLORS ====="
+
+          sed -n '2570,2690p' decoded/res/values/styles.xml
+
+          echo "===== APP THEME REFERENCES ====="
+
+          grep -nE \
+            'colorAccent|colorPrimary|colorPrimaryDark|android:theme' \
+            decoded/res/values/styles.xml \
+            decoded/AndroidManifest.xml || true
+
+          echo "===== VISIBLE BRANDING ====="
 
           grep -RniE \
-            'Smarters|IPTV SMARTERS|Smarters Player|Developed by|Premium Version' \
+            'Smarters|IPTV SMARTERS|Smarters Player|Premium Version' \
             decoded/res --include="*.xml" \
-            | head -n 120 || true
-
-          echo "===== COLOR RESOURCE FILES ====="
-
-          find decoded/res -type f \
-            \( -path "*/values*/colors.xml" \
-            -o -path "*/values*/styles.xml" \
-            -o -path "*/values*/themes.xml" \) \
-            -print
-
-          echo "===== COLOR DEFINITIONS ====="
-
-          grep -RniE \
-            'colorPrimary|colorPrimaryDark|colorAccent|#[0-9A-Fa-f]{6,8}' \
-            decoded/res/values* --include="*.xml" \
-            | head -n 180 || true
-
-          echo "===== BACKGROUND AND BUTTON REFERENCES ====="
-
-          grep -RniE \
-            'background|buttonTint|textColor|backgroundTint' \
-            decoded/res/values* --include="*.xml" \
-            | head -n 120 || true
+            | head -n 100 || true
 
           echo "===== LOGO IMAGE RESOURCES ====="
 
@@ -107,6 +102,7 @@ jobs:
               raise SystemExit("DESOSIRRI logo not found in repository")
 
           original = Image.open(source).convert("RGBA")
+
           names = {"logo.png", "logo_home.png"}
           replaced = 0
 
@@ -118,12 +114,21 @@ jobs:
                   old = Image.open(target)
                   width, height = old.size
 
-                  canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+                  canvas = Image.new(
+                      "RGBA",
+                      (width, height),
+                      (0, 0, 0, 0)
+                  )
+
                   logo = original.copy()
-                  logo.thumbnail((width, height), Image.Resampling.LANCZOS)
+                  logo.thumbnail(
+                      (width, height),
+                      Image.Resampling.LANCZOS
+                  )
 
                   x = (width - logo.width) // 2
                   y = (height - logo.height) // 2
+
                   canvas.alpha_composite(logo, (x, y))
                   canvas.save(target, format="PNG")
 
@@ -131,10 +136,14 @@ jobs:
                   replaced += 1
 
               except Exception as error:
-                  raise SystemExit(f"Error replacing {target}: {error}")
+                  raise SystemExit(
+                      f"Error replacing {target}: {error}"
+                  )
 
           if replaced == 0:
-              raise SystemExit("No logo.png or logo_home.png resources found")
+              raise SystemExit(
+                  "No logo.png or logo_home.png resources found"
+              )
 
           print(f"Total logos replaced: {replaced}")
           PY
@@ -155,7 +164,12 @@ jobs:
               raise SystemExit("Application not found")
 
           app.set(ns + "label", "DESOSIRRI IPTV")
-          tree.write(path, encoding="utf-8", xml_declaration=True)
+
+          tree.write(
+              path,
+              encoding="utf-8",
+              xml_declaration=True
+          )
           PY
 
       - name: Rebuild APK
@@ -184,7 +198,9 @@ jobs:
 
       - name: Verify APK
         run: |
-          $ANDROID_HOME/build-tools/35.0.0/apksigner verify DESOSIRRI-IPTV.apk
+          $ANDROID_HOME/build-tools/35.0.0/apksigner verify \
+            DESOSIRRI-IPTV.apk
+
           ls -lh DESOSIRRI-IPTV.apk
 
       - name: Upload finished APK

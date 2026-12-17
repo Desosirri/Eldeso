@@ -1,3 +1,4 @@
+
 name: Build DESOSIRRI IPTV APK
 
 on:
@@ -54,6 +55,20 @@ jobs:
 
       - name: Decode APK
         run: apktool d -f original.apk -o decoded
+
+      - name: Inspect all branding and colors
+        run: |
+          echo "===== SMARTERS BRANDING IN RESOURCES ====="
+          grep -RniE "Smarters|IPTV SMARTERS|Smarters Player|Developed by" decoded/res decoded/AndroidManifest.xml 2>/dev/null || true
+
+          echo "===== SMARTERS BRANDING IN CODE ====="
+          grep -RniE "Smarters|IPTV SMARTERS|Smarters Player|Developed by" decoded/smali* 2>/dev/null || true
+
+          echo "===== COLOR DEFINITIONS ====="
+          grep -RniE "#[0-9A-Fa-f]{6,8}|colorPrimary|colorAccent|colorPrimaryDark|background" decoded/res/values* 2>/dev/null || true
+
+          echo "===== IMAGE RESOURCES ====="
+          find decoded/res -type f \( -iname "*.png" -o -iname "*.webp" -o -iname "*.jpg" -o -iname "*.jpeg" \) | sort
 
       - name: Replace DESOSIRRI logos
         run: |

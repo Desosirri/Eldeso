@@ -57,17 +57,76 @@ jobs:
       - name: Decode APK
         run: apktool d -f original.apk -o decoded
 
-      - name: Inspect exact app colors and branding
+      - name: Apply DESOSIRRI blue and red theme
         run: |
-          echo "===== COLOR FILES ====="
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
 
-          find decoded/res -path "*/values*/colors.xml" \
-            -type f -print -exec cat {} \;
+          path = Path("decoded/res/values/styles.xml")
+          content = path.read_text(encoding="utf-8")
 
-          echo "===== APP THEME COLORS ====="
+          pattern = re.compile(
+              r'<style\b(?=[^>]*\bname="AppTheme")'
+              r'(?=[^>]*\bname="AppTheme"(?:\s|>))[^>]*>'
+              r'.*?</style>',
+              re.DOTALL
+          )
+
+          match = pattern.search(content)
+
+          if not match:
+              raise SystemExit(
+                  "ERROR: Main AppTheme style was not found"
+              )
+
+          block = match.group(0)
+
+          colors = {
+              "colorAccent": "#E53935",
+              "colorPrimary": "#1565C0",
+              "colorPrimaryDark": "#B71C1C"
+          }
+
+          for name, value in colors.items():
+              item = re.compile(
+                  r'(<item\s+name="' + re.escape(name) +
+                  r'"\s*>).*?(</item>)',
+                  re.DOTALL
+              )
+
+              if item.search(block):
+                  block = item.sub(
+                      lambda m: m.group(1) + value + m.group(2),
+                      block,
+                      count=1
+                  )
+              else:
+                  block = block.replace(
+                      "</style>",
+                      f'    <item name="{name}">{value}</item>\n'
+                      "</style>"
+                  )
+
+          content = (
+              content[:match.start()]
+              + block
+              + content[match.end():]
+          )
+
+          path.write_text(content, encoding="utf-8")
+
+          print("DESOSIRRI main theme updated:")
+          for name, value in colors.items():
+              print(f"{name} = {value}")
+          PY
+
+      - name: Inspect app theme and branding
+        run: |
+          echo "===== MAIN APP THEME ====="
 
           grep -n -A 20 -B 2 \
-            'style name="AppTheme.NoActionBar"' \
+            '<style name="AppTheme"' \
             decoded/res/values/styles.xml || true
 
           echo "===== APP THEME REFERENCES ====="

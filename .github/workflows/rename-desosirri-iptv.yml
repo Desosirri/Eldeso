@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  rename:
+  build:
     runs-on: ubuntu-latest
 
     steps:
@@ -21,49 +21,42 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Apktool 3.0.3
+      - name: Install Android tools and Python image support
+        uses: android-actions/setup-android@v3
+
+      - name: Install required packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pil
+
+      - name: Download Apktool
         run: |
           curl -fL \
             https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar \
             -o apktool.jar
 
-          sudo mv apktool.jar /usr/local/bin/apktool.jar
-
-          printf '#!/bin/sh\nexec java -jar /usr/local/bin/apktool.jar "$@"\n' \
-            | sudo tee /usr/local/bin/apktool
-
-          sudo chmod +x /usr/local/bin/apktool
-          apktool --version
-
-      - name: Install Android build tools
-        uses: android-actions/setup-android@v3
-        with:
-          packages: "platform-tools"
-
-      - name: Install build tools version 35
-        run: sdkmanager "build-tools;35.0.0"
-
-      - name: Install image tools
-        run: python3 -m pip install Pillow
-
-      - name: Download original APK
+      - name: Download original IPTV Smarters APK
         run: |
           curl -fL \
             https://github.com/Desosirri/Eldeso/releases/download/v2.0/iptv-smarters-5.0.2.apk \
             -o original.apk
 
-          ls -lh original.apk
-
-      - name: Decode APK
-        run: apktool d -f original.apk -o decoded
-
-      - name: Apply DESOSIRRI theme colors
+      - name: Decode original APK
         run: |
-          python3 - <<'PY'
-          import re
-          from pathlib import Path
+          java -jar apktool.jar d original.apk -o decoded -f
 
-          colors = {
+      - name: Update DESOSIRRI colors and branding
+        run: |
+          python3 <<'PY'
+          from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
+
+          root = Path("decoded/res/values")
+
+          colors_file = root / "colors.xml"
+
+          color_changes = {
               "accent": "#E53935",
               "colorAccent": "#E53935",
               "colorAccent1": "#E53935",
@@ -72,238 +65,235 @@ jobs:
               "primary": "#1565C0",
               "primary_dark": "#B71C1C",
               "red": "#E53935",
-              "blue": "#1565C0"
+              "blue": "#1565C0",
           }
 
-          total = {}
+          if colors_file.exists():
+              content = colors_file.read_text(encoding="utf-8")
 
-          for path in Path("decoded/res").rglob("colors.xml"):
-              if not path.parent.name.startswith("values"):
-                  continue
-
-              content = path.read_text(encoding="utf-8")
-              changed = 0
-
-              for name, value in colors.items():
-                  pattern = re.compile(
-                      r'(<color\s+name="' +
-                      re.escape(name) +
-                      r'"\s*>).*?(</color>)',
-                      re.DOTALL
+              for name, value in color_changes.items():
+                  pattern = (
+                      r'(<color\s+name="' + re.escape(name) +
+                      r'"\s*>).*?(</color>)'
                   )
-
-                  content, count = pattern.subn(
+                  content, count = re.subn(
+                      pattern,
                       lambda m: m.group(1) + value + m.group(2),
-                      content
+                      content,
+                      count=1,
+                      flags=re.DOTALL
+                  )
+                  print(f"Color {name}: {'updated' if count else 'not found'}")
+
+              colors_file.write_text(content, encoding="utf-8")
+          else:
+              print("colors.xml was not found")
+
+          styles_file = root / "styles.xml"
+
+          if styles_file.exists():
+              content = styles_file.read_text(encoding="utf-8")
+
+              def update_style(match):
+                  block = match.group(0)
+                  style_name_match = re.search(
+                      r'<style\s+name="([^"]+)"', block
                   )
 
-                  changed += count
+                  if not style_name_match:
+                      return block
 
-              if changed:
-                  path.write_text(content, encoding="utf-8")
-                  total[str(path)] = changed
-                  print(f"Updated {path}: {changed} color entries")
+                  style_name = style_name_match.group(1)
 
-          if not total:
-              raise SystemExit(
-                  "ERROR: No matching application color resources found"
+                  if not re.search(
+                      r'app|iptv|smarters|main|login|home|player',
+                      style_name,
+                      re.IGNORECASE
+                  ):
+                      return block
+
+                  replacements = {
+                      "colorAccent": "#E53935",
+                      "colorPrimary": "#1565C0",
+                      "colorPrimaryDark": "#B71C1C",
+                  }
+
+                  for item_name, value in replacements.items():
+                      pattern = (
+                          r'(<item\s+name="' + item_name +
+                          r'"\s*>).*?(</item>)'
+                      )
+                      block = re.sub(
+                          pattern,
+                          lambda m: m.group(1) + value + m.group(2),
+                          block,
+                          flags=re.DOTALL
+                      )
+
+                  print("Updated app style:", style_name)
+                  return block
+
+              content = re.sub(
+                  r'<style\b[^>]*>.*?</style>',
+                  update_style,
+                  content,
+                  flags=re.DOTALL
               )
 
-          print("All selected application colors were updated.")
-
-          path = Path("decoded/res/values/styles.xml")
-          content = path.read_text(encoding="utf-8")
-
-          pattern = re.compile(
-              r'<style\b(?=[^>]*\bname="AppTheme")'
-              r'(?=[^>]*\bname="AppTheme"(?:\s|>))'
-              r'[^>]*>.*?</style>',
-              re.DOTALL
-          )
-
-          match = pattern.search(content)
-
-          if not match:
-              raise SystemExit("ERROR: AppTheme was not found")
-
-          block = match.group(0)
-
-          theme_colors = {
-              "colorAccent": "#E53935",
-              "colorPrimary": "#1565C0",
-              "colorPrimaryDark": "#B71C1C",
-              "android:colorAccent": "#E53935",
-              "android:colorPrimary": "#1565C0",
-              "android:colorPrimaryDark": "#B71C1C"
-          }
-
-          for name, value in theme_colors.items():
-              item = re.compile(
-                  r'(<item\s+name="' +
-                  re.escape(name) +
-                  r'"\s*>).*?(</item>)',
-                  re.DOTALL
+              content = re.sub(
+                  r'(<style\s+name="AppTheme"[^>]*>)(.*?)(</style>)',
+                  lambda m:
+                      m.group(1)
+                      + re.sub(
+                          r'(<item\s+name="colorAccent"\s*>).*?(</item>)',
+                          r'\1#E53935\2',
+                          re.sub(
+                              r'(<item\s+name="colorPrimary"\s*>).*?(</item>)',
+                              r'\1#1565C0\2',
+                              re.sub(
+                                  r'(<item\s+name="colorPrimaryDark"\s*>).*?(</item>)',
+                                  r'\1#B71C1C\2',
+                                  m.group(2),
+                                  flags=re.DOTALL
+                              ),
+                              flags=re.DOTALL
+                          ),
+                          flags=re.DOTALL
+                      )
+                      + m.group(3),
+                  content,
+                  count=1,
+                  flags=re.DOTALL
               )
 
-              if item.search(block):
-                  block = item.sub(
-                      lambda m: m.group(1) + value + m.group(2),
-                      block,
-                      count=1
-                  )
-              else:
-                  block = block.replace(
-                      "</style>",
-                      f'        <item name="{name}">{value}</item>\n'
-                      "    </style>"
-                  )
+              styles_file.write_text(content, encoding="utf-8")
 
-          content = (
-              content[:match.start()]
-              + block
-              + content[match.end():]
-          )
-
-          path.write_text(content, encoding="utf-8")
-
-          print("Main AppTheme updated successfully.")
+          print("DESOSIRRI color update finished.")
           PY
 
-      - name: Verify DESOSIRRI colors
+      - name: Replace app logos
         run: |
-          echo "===== MAIN APP THEME ====="
-
-          grep -n -A 22 -B 2 \
-            '<style name="AppTheme"' \
-            decoded/res/values/styles.xml || true
-
-          echo "===== UPDATED COLOR RESOURCES ====="
-
-          grep -RniE \
-            'name="(accent|colorAccent|colorAccent1|colorPrimary|colorPrimaryDark|primary|primary_dark|red|blue)"' \
-            decoded/res --include="colors.xml" || true
-
-          echo "===== CUSTOM APP STYLES ====="
-
-          sed -n '2585,2620p' decoded/res/values/styles.xml
-          sed -n '2660,2690p' decoded/res/values/styles.xml
-
-      - name: Replace DESOSIRRI logos
-        run: |
-          python3 - <<'PY'
-          from PIL import Image
+          python3 <<'PY'
           from pathlib import Path
+          from PIL import Image, ImageOps
 
           source = Path("a_clean_graphic_logo_on_a_transparent_background.png")
 
           if not source.exists():
-              raise SystemExit("DESOSIRRI logo not found in repository")
+              raise SystemExit("DESOSIRRI logo image was not found in repository.")
 
-          original = Image.open(source).convert("RGBA")
+          logo = Image.open(source).convert("RGBA")
 
-          names = {"logo.png", "logo_home.png"}
-          replaced = 0
+          targets = list(Path("decoded/res").rglob("logo.png"))
+          targets += list(Path("decoded/res").rglob("logo_home.png"))
 
-          for target in Path("decoded/res").rglob("*"):
-              if not target.is_file() or target.name not in names:
-                  continue
+          if not targets:
+              raise SystemExit("No logo.png or logo_home.png files were found.")
 
+          for target in targets:
               try:
-                  old = Image.open(target)
-                  width, height = old.size
+                  with Image.open(target) as original:
+                      size = original.size
 
-                  canvas = Image.new(
-                      "RGBA",
-                      (width, height),
-                      (0, 0, 0, 0)
+                  resized = ImageOps.contain(
+                      logo,
+                      size,
+                      method=Image.Resampling.LANCZOS
                   )
 
-                  logo = original.copy()
-                  logo.thumbnail(
-                      (width, height),
-                      Image.Resampling.LANCZOS
-                  )
-
-                  x = (width - logo.width) // 2
-                  y = (height - logo.height) // 2
-
-                  canvas.alpha_composite(logo, (x, y))
+                  canvas = Image.new("RGBA", size, (0, 0, 0, 0))
+                  x = (size[0] - resized.width) // 2
+                  y = (size[1] - resized.height) // 2
+                  canvas.alpha_composite(resized, (x, y))
                   canvas.save(target, format="PNG")
 
-                  print(f"Replaced: {target} ({width}x{height})")
-                  replaced += 1
-
+                  print("Logo replaced:", target)
               except Exception as error:
-                  raise SystemExit(
-                      f"Error replacing {target}: {error}"
-                  )
-
-          if replaced == 0:
-              raise SystemExit(
-                  "No logo.png or logo_home.png resources found"
-              )
-
-          print(f"Total logos replaced: {replaced}")
+                  print("Could not replace:", target, error)
+                  raise
           PY
 
       - name: Change application name
         run: |
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET
+          python3 <<'PY'
+          from pathlib import Path
+          import re
 
-          path = "decoded/AndroidManifest.xml"
-          tree = ET.parse(path)
-          root = tree.getroot()
+          manifest = Path("decoded/AndroidManifest.xml")
 
-          ns = "{http://schemas.android.com/apk/res/android}"
-          app = root.find("application")
+          if not manifest.exists():
+              raise SystemExit("AndroidManifest.xml was not found.")
 
-          if app is None:
-              raise SystemExit("Application not found")
+          content = manifest.read_text(encoding="utf-8")
 
-          app.set(ns + "label", "DESOSIRRI IPTV")
-
-          tree.write(
-              path,
-              encoding="utf-8",
-              xml_declaration=True
+          content, count = re.subn(
+              r'android:label="[^"]*"',
+              'android:label="DESOSIRRI IPTV"',
+              content,
+              count=1
           )
+
+          if count == 0:
+              print("Manifest label was not found; checking app strings.")
+
+          manifest.write_text(content, encoding="utf-8")
+
+          values = Path("decoded/res/values")
+          for strings_file in values.rglob("strings.xml"):
+              text = strings_file.read_text(encoding="utf-8")
+              text = re.sub(
+                  r'(<string\s+name="app_name"[^>]*>).*?(</string>)',
+                  r'\1DESOSIRRI IPTV\2',
+                  text,
+                  count=1,
+                  flags=re.DOTALL
+              )
+              strings_file.write_text(text, encoding="utf-8")
+
+          print("Application name update finished.")
           PY
 
-      - name: Rebuild APK
-        run: apktool b decoded -o unsigned.apk
-
-      - name: Sign APK
+      - name: Build modified APK
         run: |
-          keytool -genkeypair -v \
-            -keystore desosirri-key.jks \
+          java -jar apktool.jar b decoded -o DESOSIRRI-unsigned.apk
+
+      - name: Prepare Android signing tools
+        run: |
+          sdkmanager "build-tools;35.0.0"
+          echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
+
+      - name: Create signing key
+        run: |
+          keytool -genkeypair \
+            -v \
+            -keystore desosirri.keystore \
             -alias desosirri \
-            -keyalg RSA -keysize 2048 \
+            -keyalg RSA \
+            -keysize 2048 \
             -validity 10000 \
-            -storepass changeit \
-            -keypass changeit \
+            -storepass android \
+            -keypass android \
             -dname "CN=DESOSIRRI IPTV"
 
-          $ANDROID_HOME/build-tools/35.0.0/zipalign \
-            -f 4 unsigned.apk aligned.apk
+      - name: Align and sign APK
+        run: |
+          zipalign -f 4 DESOSIRRI-unsigned.apk DESOSIRRI-aligned.apk
 
-          $ANDROID_HOME/build-tools/35.0.0/apksigner sign \
-            --ks desosirri-key.jks \
+          apksigner sign \
+            --ks desosirri.keystore \
             --ks-key-alias desosirri \
-            --ks-pass pass:changeit \
-            --key-pass pass:changeit \
-            --out DESOSIRRI-IPTV.apk aligned.apk
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out DESOSIRRI-IPTV.apk \
+            DESOSIRRI-aligned.apk
 
       - name: Verify APK
         run: |
-          $ANDROID_HOME/build-tools/35.0.0/apksigner verify \
-            DESOSIRRI-IPTV.apk
-
+          apksigner verify --verbose DESOSIRRI-IPTV.apk
           ls -lh DESOSIRRI-IPTV.apk
 
-      - name: Upload finished APK
+      - name: Upload DESOSIRRI APK
         uses: actions/upload-artifact@v4
         with:
-          name: DESOSIRRI-IPTV
+          name: DESOSIRRI-IPTV-APK
           path: DESOSIRRI-IPTV.apk
-          if-no-files-found: error

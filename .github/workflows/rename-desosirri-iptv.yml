@@ -21,8 +21,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android tools and Python image support
+      - name: Install Android tools
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;35.0.0'
 
       - name: Install required packages
         run: |
@@ -50,10 +52,8 @@ jobs:
           python3 <<'PY'
           from pathlib import Path
           import re
-          import xml.etree.ElementTree as ET
 
           root = Path("decoded/res/values")
-
           colors_file = root / "colors.xml"
 
           color_changes = {
@@ -68,26 +68,26 @@ jobs:
               "blue": "#1565C0",
           }
 
-          if colors_file.exists():
-              content = colors_file.read_text(encoding="utf-8")
+          if not colors_file.exists():
+              raise SystemExit("colors.xml was not found.")
 
-              for name, value in color_changes.items():
-                  pattern = (
-                      r'(<color\s+name="' + re.escape(name) +
-                      r'"\s*>).*?(</color>)'
-                  )
-                  content, count = re.subn(
-                      pattern,
-                      lambda m: m.group(1) + value + m.group(2),
-                      content,
-                      count=1,
-                      flags=re.DOTALL
-                  )
-                  print(f"Color {name}: {'updated' if count else 'not found'}")
+          content = colors_file.read_text(encoding="utf-8")
 
-              colors_file.write_text(content, encoding="utf-8")
-          else:
-              print("colors.xml was not found")
+          for name, value in color_changes.items():
+              pattern = (
+                  r'(<color\s+name="' + re.escape(name) +
+                  r'"\s*>).*?(</color>)'
+              )
+              content, count = re.subn(
+                  pattern,
+                  lambda m: m.group(1) + value + m.group(2),
+                  content,
+                  count=1,
+                  flags=re.DOTALL
+              )
+              print(f"Color {name}: {'updated' if count else 'not found'}")
+
+          colors_file.write_text(content, encoding="utf-8")
 
           styles_file = root / "styles.xml"
 
@@ -191,26 +191,22 @@ jobs:
               raise SystemExit("No logo.png or logo_home.png files were found.")
 
           for target in targets:
-              try:
-                  with Image.open(target) as original:
-                      size = original.size
+              with Image.open(target) as original:
+                  size = original.size
 
-                  resized = ImageOps.contain(
-                      logo,
-                      size,
-                      method=Image.Resampling.LANCZOS
-                  )
+              resized = ImageOps.contain(
+                  logo,
+                  size,
+                  method=Image.Resampling.LANCZOS
+              )
 
-                  canvas = Image.new("RGBA", size, (0, 0, 0, 0))
-                  x = (size[0] - resized.width) // 2
-                  y = (size[1] - resized.height) // 2
-                  canvas.alpha_composite(resized, (x, y))
-                  canvas.save(target, format="PNG")
+              canvas = Image.new("RGBA", size, (0, 0, 0, 0))
+              x = (size[0] - resized.width) // 2
+              y = (size[1] - resized.height) // 2
+              canvas.alpha_composite(resized, (x, y))
+              canvas.save(target, format="PNG")
 
-                  print("Logo replaced:", target)
-              except Exception as error:
-                  print("Could not replace:", target, error)
-                  raise
+              print("Logo replaced:", target)
           PY
 
       - name: Change application name
@@ -239,6 +235,7 @@ jobs:
           manifest.write_text(content, encoding="utf-8")
 
           values = Path("decoded/res/values")
+
           for strings_file in values.rglob("strings.xml"):
               text = strings_file.read_text(encoding="utf-8")
               text = re.sub(
@@ -259,7 +256,6 @@ jobs:
 
       - name: Prepare Android signing tools
         run: |
-          sdkmanager "build-tools;35.0.0"
           echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
 
       - name: Create signing key
